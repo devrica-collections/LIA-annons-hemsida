@@ -5,8 +5,7 @@ export interface Ad {
   user_id: number;
   title: string;
   description: string;
-  // Decimal string in JSON, for example "249.90".
-  price: string;
+  price: string; // decimals
   category: string;
   image_url: string | null;
   status: AdStatus;
