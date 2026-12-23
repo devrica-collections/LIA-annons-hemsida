@@ -1,6 +1,7 @@
 import 'dotenv/config';
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 import { auth } from 'express-oauth2-jwt-bearer';
+import { ApiError } from '../errors/ApiError.ts';
 
 const domain = process.env.AUTH0_DOMAIN?.trim();
 const audience = process.env.AUTH0_AUDIENCE?.trim();
@@ -21,6 +22,12 @@ export const requireAuth: RequestHandler = domain && audience
       },
     })
   : missingConfig;
+
+export function getAuth0Id(req: Request): string {
+  const id = req.auth?.payload.sub;
+  if (!id) throw new ApiError(401, 'Giltig access token krävs.');
+  return id;
+}
 
 export const logout: RequestHandler = (req, res, next) => {
   if (!domain || !clientId) return missingConfig(req, res, next);

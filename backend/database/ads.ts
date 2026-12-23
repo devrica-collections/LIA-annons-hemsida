@@ -1,47 +1,105 @@
-import 'dotenv/config';
-import mysql, { type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
-import type { Ad, UpdateAdBody } from '../types/ad.ts';
+import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import type { Ad, CreateAdBody, UpdateAdBody } from '../types/ad.ts';
 
-const pool = mysql.createPool({
-  host: process.env.DB_HOST ?? '127.0.0.1',
-  port: Number(process.env.DB_PORT ?? 3306),
-  database: process.env.DB_NAME ?? 'annons_plattform',
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  dateStrings: true,
-});
+type AdRow = Ad & RowDataPacket;
 
-export async function getAllAds(): Promise<Ad[]> {
-  const [ads] = await pool.query<(Ad & RowDataPacket)[]>(`
-    SELECT id, user_id, title, description, price, category, image_url,
-           status, created_at, updated_at
-    FROM ads
-    ORDER BY created_at DESC, id DESC
-  `);
-  return ads;
-}
+const selectAds = `
+  SELECT a.id, a.user_id, a.title, a.description, a.price, a.category,
+         a.image_url, a.status, a.created_at, a.updated_at
+  FROM ads AS a
+`;
+const publicAds = `${selectAds}
+  WHERE a.status = 'aktiv'
+    AND EXISTS (
+      SELECT 1
+      FROM payments AS p
+      WHERE p.ad_id = a.id
+        AND p.user_id = a.user_id
+        AND p.status = 'avslutad'
+    )
+`;
+const newestFirst = 'ORDER BY a.created_at DESC, a.id DESC';
+// Samma ägarkontroll för hämtning, redigering och radering.
+const ownerFilter = 'a.user_id = (SELECT id FROM users WHERE auth0_id = ?)';
 
-export async function updateOwnAd(adId: number, auth0Id: string, changes: UpdateAdBody) {
-  // Bara dessa kolumner får ändras. Ägaren hämtas från Auth0.
-  const fields = (['title', 'description', 'price', 'category', 'image_url'] as const)
-    .filter(field => changes[field] !== undefined);
+export class AdRepository {
+  private readonly db: Pool;
 
-  const [result] = await pool.execute<ResultSetHeader>(`
-    UPDATE ads AS a
-    JOIN users AS u ON u.id = a.user_id
-    SET ${fields.map(field => `a.${field} = ?`).join(', ')}
-    WHERE a.id = ? AND u.auth0_id = ?
-  `, [...fields.map(field => changes[field] ?? null), adId, auth0Id]);
+  constructor(db: Pool) {
+    this.db = db;
+  }
 
-  return result.affectedRows === 1;
-}
+  async listPublic(): Promise<Ad[]> {
+    const [rows] = await this.db.query<AdRow[]>(`${publicAds} ${newestFirst}`);
+    return rows;
+  }
 
-export async function deleteOwnAd(adId: number, auth0Id: string) {
-  const [result] = await pool.execute<ResultSetHeader>(`
-    DELETE a FROM ads AS a
-    JOIN users AS u ON u.id = a.user_id
-    WHERE a.id = ? AND u.auth0_id = ?
-  `, [adId, auth0Id]);
+  async findPublic(id: number): Promise<Ad | undefined> {
+    const [rows] = await this.db.execute<AdRow[]>(`${publicAds} AND a.id = ?`, [id]);
+    return rows[0];
+  }
 
-  return result.affectedRows === 1;
+  async listOwn(auth0Id: string): Promise<Ad[]> {
+    const [rows] = await this.db.execute<AdRow[]>(`
+      ${selectAds}
+      WHERE ${ownerFilter}
+      ${newestFirst}
+    `, [auth0Id]);
+    return rows;
+  }
+
+  async create(auth0Id: string, ad: CreateAdBody): Promise<number | null> {
+    // Utan en matchande användare skapar INSERT ... SELECT ingen annons.
+    const [result] = await this.db.execute<ResultSetHeader>(`
+      INSERT INTO ads (user_id, title, description, price, category, image_url, status)
+      SELECT id, ?, ?, ?, ?, ?, 'utkast'
+      FROM users
+      WHERE auth0_id = ?
+    `, [ad.title, ad.description, ad.price, ad.category, ad.image_url ?? null, auth0Id]);
+    return result.affectedRows === 1 ? result.insertId : null;
+  }
+
+  async updateOwn(id: number, auth0Id: string, changes: UpdateAdBody): Promise<boolean> {
+    // Kolumnnamn hämtas bara från den fasta listan. Alla värden skickas separat.
+    const fields = (['title', 'description', 'price', 'category', 'image_url'] as const)
+      .filter(field => changes[field] !== undefined);
+    const assignments = fields.map(field => `${field} = ?`).join(', ');
+    const values = fields.map(field => changes[field] ?? null);
+
+    const [result] = await this.db.execute<ResultSetHeader>(`
+      UPDATE ads AS a
+      SET ${assignments}
+      WHERE a.id = ? AND ${ownerFilter}
+    `, [...values, id, auth0Id]);
+    return result.affectedRows === 1;
+  }
+
+  deactivateOwn(id: number, auth0Id: string): Promise<boolean> {
+    return this.changeActiveOwnStatus(id, auth0Id, 'inaktiv');
+  }
+
+  markAsSoldOwn(id: number, auth0Id: string): Promise<boolean> {
+    return this.changeActiveOwnStatus(id, auth0Id, 'såld');
+  }
+
+  private async changeActiveOwnStatus(
+    id: number,
+    auth0Id: string,
+    status: 'inaktiv' | 'såld'
+  ): Promise<boolean> {
+    const [result] = await this.db.execute<ResultSetHeader>(`
+      UPDATE ads AS a
+      SET status = ?
+      WHERE a.id = ? AND ${ownerFilter} AND a.status = 'aktiv'
+    `, [status, id, auth0Id]);
+    return result.affectedRows === 1;
+  }
+
+  async deleteOwn(id: number, auth0Id: string): Promise<boolean> {
+    const [result] = await this.db.execute<ResultSetHeader>(`
+      DELETE a FROM ads AS a
+      WHERE a.id = ? AND ${ownerFilter}
+    `, [id, auth0Id]);
+    return result.affectedRows === 1;
+  }
 }

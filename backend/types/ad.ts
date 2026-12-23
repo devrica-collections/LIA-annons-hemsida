@@ -1,4 +1,9 @@
-export type AdStatus = 'aktiv' | 'inaktiv' | 'såld';
+export type AdStatus =
+  | 'utkast'
+  | 'väntar_betalning'
+  | 'aktiv'
+  | 'inaktiv'
+  | 'såld';
 
 export interface Ad {
   id: number;
