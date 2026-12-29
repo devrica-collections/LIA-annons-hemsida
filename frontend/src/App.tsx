@@ -1,46 +1,72 @@
-// import { Routes, Route } from 'react-router'
+import { useEffect, useState } from 'react'
 import { useAuth0 } from '@auth0/auth0-react'
-// import Home from './pages/Home.tsx'
+import { apiRequest, HttpError } from './services/api.ts'
 import './App.css'
 
-function App() {
-  const {
-    isLoading, // Loading state, the SDK needs to reach Auth0 on load
-    isAuthenticated,
-    error,
-    loginWithRedirect: login, // Starts the login flow
-    logout: auth0Logout, // Starts the logout flow
-    user, // User profile
-  } = useAuth0();
+function Account() {
+  const { getAccessTokenSilently, logout, user } = useAuth0()
+  const [ready, setReady] = useState(false)
+  const [error, setError] = useState('')
 
-  const signup = () =>
-    login({ authorizationParams: { screen_hint: "signup" } });
+  useEffect(() => {
+    const controller = new AbortController()
+    async function openAccount() {
+      try {
+        const token = await getAccessTokenSilently()
+        if (controller.signal.aborted) return
+        await apiRequest('/auth/session', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        })
+        if (!controller.signal.aborted) setReady(true)
+      } catch (err) {
+        if (controller.signal.aborted) return
+        setError(err instanceof HttpError && err.status === 409
+          ? err.message
+          : 'Det gick inte att öppna kontot. Försök igen eller logga ut.')
+      }
+    }
+    void openAccount()
+    return () => controller.abort()
+  }, [getAccessTokenSilently])
 
-  const logout = () =>
-    auth0Logout({ logoutParams: { returnTo: window.location.origin } });
-
-  if (isLoading) return "Loading...";
-
-  return isAuthenticated && user ? (
+  return (
     <>
-      <p>Logged in as {user.email ?? user.name ?? user.sub}</p>
-
-      <h1>User Profile</h1>
-
-      <pre>{JSON.stringify(user, null, 2)}</pre>
-
-      <button onClick={logout}>Logout</button>
+      <h1>Mitt konto</h1>
+      {error ? (
+        <>
+          <p role="alert">{error}</p>
+          <button onClick={() => window.location.reload()}>Försök igen</button>
+        </>
+      ) : (
+        <p role="status">{ready ? `Inloggad som ${user?.email}` : 'Öppnar ditt konto …'}</p>
+      )}
+      <button onClick={() => logout({ logoutParams: { returnTo: window.location.origin } })}>
+        Logga ut
+      </button>
     </>
-  ) : (
-    <>
-      {error && <p>Error: {error.message}</p>}
-
-      <button onClick={signup}>Signup</button>
-
-      <button onClick={() => login()}>Login</button>
-    </>
-  );
+  )
 }
 
+function App() {
+  const { isLoading, isAuthenticated, loginWithRedirect, error, user } = useAuth0()
+  return (
+    <main className="account">
+      {isLoading ? <p role="status">Laddar …</p> : isAuthenticated && user ? (
+        <Account key={user.sub} />
+      ) : (
+        <>
+          <h1>Logga in</h1>
+          <p>Du får en engångskod via mejl. Första gången skapas ditt konto automatiskt.</p>
+          {error && <p role="alert">Inloggningen misslyckades. Försök igen.</p>}
+          <button onClick={() => loginWithRedirect({ authorizationParams: { connection: 'email' } })}>
+            Fortsätt med e-post
+          </button>
+        </>
+      )}
+    </main>
+  )
+}
 
 export default App

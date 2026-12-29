@@ -1,5 +1,4 @@
-const apiBaseUrl: string = import.meta.env.VITE_API_BASE_URL ??
-  (import.meta.env.DEV ? 'http://localhost:3000/api' : '/api')
+const apiBaseUrl: string = import.meta.env.VITE_API_BASE_URL ?? '/api'
 
 export class HttpError extends Error {
   readonly status: number

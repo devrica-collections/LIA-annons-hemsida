@@ -1,4 +1,4 @@
-import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import type { Connection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { Ad, CreateAdBody, UpdateAdBody } from '../types/ad.ts';
 
 type AdRow = Ad & RowDataPacket;
@@ -23,9 +23,9 @@ const newestFirst = 'ORDER BY a.created_at DESC, a.id DESC';
 const ownerFilter = 'a.user_id = (SELECT id FROM users WHERE auth0_id = ?)';
 
 export class AdRepository {
-  private readonly db: Pool;
+  private readonly db: Connection;
 
-  constructor(db: Pool) {
+  constructor(db: Connection) {
     this.db = db;
   }
 

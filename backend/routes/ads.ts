@@ -1,24 +1,27 @@
-import { json, Router } from 'express';
+import { json, Router, type RequestHandler } from 'express';
 import { AdController } from '../controllers/AdController.ts';
 import { AdRepository } from '../database/ads.ts';
 import { pool } from '../database/connection.ts';
 import { requireAuth } from '../middleware/auth.ts';
 
-const adsRouter = Router();
-const ads = new AdController(new AdRepository(pool));
-const readJson = json();
+export function createAdsRouter(repository: AdRepository, authenticate: RequestHandler) {
+  const router = Router();
+  const ads = new AdController(repository);
+  const readJson = json();
 
-// Publika annonser
-adsRouter.get('/ads', ads.list);
-adsRouter.get('/ads/:id', ads.get);
+  // Publika annonser
+  router.get('/ads', ads.list);
+  router.get('/ads/:id', ads.get);
 
-// Annonser för den inloggade användaren
-adsRouter.get('/my-ads', requireAuth, ads.listMine);
-adsRouter.post('/ads', requireAuth, readJson, ads.create);
-adsRouter.put('/ads/:id', requireAuth, readJson, ads.update);
-adsRouter.patch('/ads/:id', requireAuth, readJson, ads.update);
-adsRouter.patch('/ads/:id/deactivate', requireAuth, ads.deactivate);
-adsRouter.patch('/ads/:id/sold', requireAuth, ads.markAsSold);
-adsRouter.delete('/ads/:id', requireAuth, ads.remove);
+  // Annonser för den inloggade användaren
+  router.get('/my-ads', authenticate, ads.listMine);
+  router.post('/ads', authenticate, readJson, ads.create);
+  router.put('/ads/:id', authenticate, readJson, ads.update);
+  router.patch('/ads/:id', authenticate, readJson, ads.update);
+  router.patch('/ads/:id/deactivate', authenticate, ads.deactivate);
+  router.patch('/ads/:id/sold', authenticate, ads.markAsSold);
+  router.delete('/ads/:id', authenticate, ads.remove);
+  return router;
+}
 
-export default adsRouter;
+export default createAdsRouter(new AdRepository(pool), requireAuth);
